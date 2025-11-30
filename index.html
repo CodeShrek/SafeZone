@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SafeZone Project</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <style>
+        body { display: flex; height: 100vh; overflow: hidden; }
+        #sidebar { width: 380px; background: #fff; padding: 0; box-shadow: 2px 0 15px rgba(0,0,0,0.1); z-index: 1000; display: flex; flex-direction: column; }
+        #map { flex-grow: 1; height: 100%; }
+        
+        /* Custom Tab Styling */
+        .nav-tabs .nav-link { border-radius: 0; color: #495057; font-weight: 600; }
+        .nav-tabs .nav-link.active { background-color: #f8f9fa; border-bottom: 3px solid #0d6efd; color: #0d6efd; }
+        
+        .mode-content { padding: 20px; flex-grow: 1; overflow-y: auto; }
+        .hidden { display: none; }
+        
+        /* Map Legend */
+        .legend { background: white; padding: 10px; border-radius: 5px; box-shadow: 0 0 5px rgba(0,0,0,0.2); position: absolute; bottom: 20px; right: 20px; z-index: 1000; }
+        .dot { height: 10px; width: 10px; border-radius: 50%; display: inline-block; }
+    </style>
+</head>
+<body>
+
+    <div id="sidebar">
+        <div class="p-3 bg-dark text-white">
+            <h4 class="m-0">🛡️ SafeZone</h4>
+        </div>
+
+        <ul class="nav nav-tabs nav-fill">
+            <li class="nav-item">
+                <a class="nav-link active" id="tab-view" href="#" onclick="switchMode('view')">👀 View Safety</a>
+            </li>
+            <li class="nav-item">
+                <a class="nav-link" id="tab-report" href="#" onclick="switchMode('report')">📢 Report</a>
+            </li>
+        </ul>
+
+        <div id="mode-view" class="mode-content">
+            <h5>Current Area Status</h5>
+            <p class="text-muted small">Based on police data & verified user reviews.</p>
+            <div id="safety-feed">
+                <div class="spinner-border text-primary" role="status"><span class="visually-hidden">Loading...</span></div>
+            </div>
+        </div>
+
+        <div id="mode-report" class="mode-content hidden">
+            <div class="alert alert-info small">
+                <strong>Step 1:</strong> Click map to pin location.<br>
+                <strong>Step 2:</strong> Verify you are physically there.
+            </div>
+            
+            <button onclick="getUserLocation()" class="btn btn-outline-primary w-100 mb-3">📍 Check My GPS</button>
+            <div id="gps-status" class="small text-muted mb-3">GPS: Not Connected</div>
+
+            <div id="review-form" class="hidden">
+                <label class="form-label">Date of Visit</label>
+                <input type="date" id="visit-date" class="form-control mb-2">
+                
+                <label class="form-label">Details</label>
+                <textarea id="review-text" class="form-control mb-3" rows="3" placeholder="What happened?"></textarea>
+                
+                <button onclick="submitReview()" class="btn btn-danger w-100">Submit Report</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="map"></div>
+    
+    <div class="legend">
+        <div><span class="dot bg-danger"></span> High Risk Zone</div>
+        <div><span class="dot bg-warning"></span> Caution Zone</div>
+        <div><span class="dot bg-success"></span> Safe Corridor</div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script>
+        // --- SETUP ---
+        const API_URL = "http://localhost:5000"; 
+        const SIMULATION = true; // Set to FALSE when running python backend
+        
+        let map;
+        let layers = []; // To keep track of markers to clear them
+        let userPos = null;
+        let targetPos = null;
+
+        // 1. Initialize Map
+        function initMap() {
+            map = L.map('map').setView([28.6290, 77.2090], 14); // Connaught Place, Delhi
+            L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '© OpenStreetMap'
+            }).addTo(map);
+
+            // Load initial data for "View Mode"
+            loadSafetyData();
+
+            // Map Click Logic (Only works if in Report Mode)
+            map.on('click', function(e) {
+                if(document.getElementById('mode-report').classList.contains('hidden')) return;
+                
+                targetPos = e.latlng;
+                L.popup().setLatLng(targetPos).setContent("Selected Location").openOn(map);
+                document.getElementById('review-form').classList.remove('hidden');
+            });
+        }
+
+        // 2. LOAD DATA (The "Read" Interface)
+        async function loadSafetyData() {
+            // Draw a Hardcoded "Safe Corridor" (Green Line) to show safest route
+            const safePath = [
+                [28.6250, 77.2100], [28.6280, 77.2150], [28.6320, 77.2180]
+            ];
+            L.polyline(safePath, {color: 'green', weight: 5, opacity: 0.7}).addTo(map)
+             .bindPopup("✅ Recommended Safe Route (CCTV + Lighting)");
+
+            // Fetch "Danger Zones" from Backend
+            try {
+                // If Simulation is TRUE, we use fake data inside JS. 
+                // If FALSE, we fetch from Python.
+                let data = [];
+                if (SIMULATION) {
+                    data = [
+                        {lat: 28.6350, lng: 77.2200, severity: 'High', description: 'Harassment reported'},
+                        {lat: 28.6100, lng: 77.2300, severity: 'Medium', description: 'No lights'}
+                    ];
+                } else {
+                    const response = await fetch(`${API_URL}/get-safety-data`);
+                    const result = await response.json();
+                    data = result.data;
+                }
+
+                // Render Data on Map & Sidebar
+                const feed = document.getElementById('safety-feed');
+                feed.innerHTML = ""; // Clear loader
+
+                data.forEach(item => {
+                    // Add Circle to Map
+                    const color = item.severity === 'High' ? 'red' : 'orange';
+                    const circle = L.circle([item.lat, item.lng], {
+                        color: color, fillColor: color, fillOpacity: 0.5, radius: 200
+                    }).addTo(map);
+                    circle.bindPopup(`<b>⚠️ ${item.severity} Risk</b><br>${item.description}`);
+
+                    // Add Card to Sidebar
+                    feed.innerHTML += `
+                        <div class="card mb-2 border-start border-4 border-${color === 'red' ? 'danger' : 'warning'}">
+                            <div class="card-body p-2">
+                                <h6 class="card-title text-${color === 'red' ? 'danger' : 'warning'}">${item.severity} Risk</h6>
+                                <p class="card-text small mb-0">${item.description}</p>
+                                <small class="text-muted">${item.date || 'Recent'}</small>
+                            </div>
+                        </div>
+                    `;
+                });
+
+            } catch (err) {
+                console.error("Error loading data:", err);
+            }
+        }
+
+        // 3. UI SWITCHER
+        function switchMode(mode) {
+            document.getElementById('mode-view').classList.add('hidden');
+            document.getElementById('mode-report').classList.add('hidden');
+            document.getElementById('tab-view').classList.remove('active');
+            document.getElementById('tab-report').classList.remove('active');
+
+            document.getElementById(`mode-${mode}`).classList.remove('hidden');
+            document.getElementById(`tab-${mode}`).classList.add('active');
+        }
+
+        // 4. GPS & SUBMIT LOGIC (Same as before)
+        function getUserLocation() {
+             // For prototype, simulate success immediately
+             userPos = { lat: 28.6290, lng: 77.2090 };
+             document.getElementById('gps-status').innerText = "GPS: Locked ✅ (Simulated)";
+             document.getElementById('gps-status').className = "small text-success mb-3 fw-bold";
+        }
+
+        function submitReview() {
+            alert("Review sent to backend for verification!");
+        }
+
+        initMap();
+    </script>
+</body>
+</html>
