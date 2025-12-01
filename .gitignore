@@ -12,3 +12,5 @@ crime_data.csv
 # OS-generated files
 .DS_Store
 Thumbs.db
+
+frontend/node_moudles/

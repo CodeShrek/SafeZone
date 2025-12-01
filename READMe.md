@@ -49,12 +49,24 @@ Note: This will also create the crime_data.csv file automatically.
 
 🌐 Frontend Setup
 
-Open index.html in your code editor (VS Code, Notepad++, etc.).
+This project’s frontend is built using React and Vite for fast development and optimized builds.
 
-Locate the configuration line near the top of the <script> tag:
+### 📦 Prerequisites
 
-const SIMULATION = true; 
+Make sure you have the following installed:
+->Node.js (v16+ recommended)
+->npm 
 
+Navigate to frontend directory :
+cd frontend
+
+Install depenencies :
+npm install
+
+Start the server :
+npm run dev 
+
+Locate const SIMULATION = true; in App.jsx
 
 Change it to false:
 

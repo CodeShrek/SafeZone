@@ -1,24 +1,19 @@
 from flask import Flask, request, jsonify
-from flask_cors import CORS  # You might need: pip install flask-cors
-import pandas as pd # You might need: pip install pandas
+from flask_cors import CORS
+import pandas as pd
 import os
-from datetime import datetime
-import math
 
 app = Flask(__name__)
-CORS(app) # Allows the frontend to talk to the backend easily
+CORS(app)
 
-# --- 1. DATASET MANAGEMENT ( The "Cold Start" Solution) ---
-DATA_FILE = 'crime_data.csv'
+DATA_FILE = "crime_data.csv"
 
+# -----------------------------
+# 1. INITIALIZE DATASET
+# -----------------------------
 def initialize_dataset():
-    """
-    Creates a dummy dataset of 'Crime Reports' if one doesn't exist.
-    This simulates importing a government dataset.
-    """
     if not os.path.exists(DATA_FILE):
         print("⚠️ No dataset found. Creating initial seed data...")
-        # Creating dummy data focused on New Delhi (Connaught Place area)
         data = {
             'lat': [28.6290, 28.6350, 28.6100, 28.6400],
             'lng': [77.2090, 77.2200, 77.2300, 77.2100],
@@ -32,54 +27,68 @@ def initialize_dataset():
             ],
             'date': ['2023-10-25', '2023-10-26', '2023-10-27', '2023-10-28']
         }
+
         df = pd.DataFrame(data)
         df.to_csv(DATA_FILE, index=False)
-        print(f"✅ Created {DATA_FILE} with {len(df)} records.")
+        print("✅ Dataset created!")
 
-# Initialize on startup
 initialize_dataset()
 
-# --- 2. API ENDPOINTS ---
 
+# -----------------------------
+# 2. GET SAFETY DATA
+# -----------------------------
 @app.route('/get-safety-data', methods=['GET'])
 def get_safety_data():
-    """
-    API to fetch all danger zones for the map.
-    The Frontend uses this to draw Red Circles.
-    """
     try:
+        if not os.path.exists(DATA_FILE):
+            return jsonify({"status": "error", "message": "Data file missing!"})
+
         df = pd.read_csv(DATA_FILE)
-        # Convert dataframe to list of dictionaries (JSON format)
-        zones = df.to_dict(orient='records')
-        return jsonify({"status": "success", "data": zones})
+        return jsonify({"status": "success", "data": df.to_dict(orient='records')})
+
     except Exception as e:
+        print("❌ Error in /get-safety-data:", e)
         return jsonify({"status": "error", "message": str(e)})
 
+
+# -----------------------------
+# 3. SUBMIT REVIEW
+# -----------------------------
 @app.route('/submit-review', methods=['POST'])
 def submit_review():
-    """
-    API to accept NEW user reviews.
-    """
-    data = request.json
-    
-    # 1. (Insert logic from previous code: Geofencing, Time Check, Fake Review Model)
-    # ... [Keeping it short for brevity, assume validation passes] ...
-    
-    # 2. Save the new review to the CSV so other users can see it immediately
-    new_record = {
-        'lat': data['target_location']['lat'],
-        'lng': data['target_location']['lng'],
-        'category': 'User Report',
-        'severity': 'Medium', # Default
-        'description': data['review_text'],
-        'date': data['visit_date']
-    }
-    
-    # Append to CSV
-    df = pd.DataFrame([new_record])
-    df.to_csv(DATA_FILE, mode='a', header=False, index=False)
-    
-    return jsonify({"status": "success", "message": "Review added to database!"})
+    try:
+        data = request.json
 
-if __name__ == '__main__':
+        # Validate required fields
+        required = ['target_location', 'review_text', 'visit_date']
+        for field in required:
+            if field not in data:
+                return jsonify({"status": "error", "message": f"Missing field: {field}"})
+
+        new_record = {
+            'lat': float(data['target_location']['lat']),
+            'lng': float(data['target_location']['lng']),
+            'category': 'User Report',
+            'severity': 'Medium',   # default severity
+            'description': data['review_text'],
+            'date': data['visit_date']
+        }
+
+        # Append safely to CSV
+        df_new = pd.DataFrame([new_record])
+
+        if os.path.exists(DATA_FILE):
+            df_new.to_csv(DATA_FILE, mode='a', index=False, header=False)
+        else:
+            df_new.to_csv(DATA_FILE, index=False)
+
+        return jsonify({"status": "success", "message": "Review added!"})
+
+    except Exception as e:
+        print("❌ Error in /submit-review:", e)
+        return jsonify({"status": "error", "message": str(e)})
+
+
+if __name__ == "__main__":
     app.run(debug=True, port=5000)
